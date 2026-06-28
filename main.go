@@ -10,72 +10,34 @@ Use the -json flag to get structured JSON output.
 Installation:
   go install github.com/gguf-run/finder@latest
 
+As a library:
+  import "github.com/gguf-run/finder/finder"
+
 Flags:
   -q <query>      Search query (required).  Example: "llama", "deepseek coder"
   -limit <n>      Max models to return (default 20).
   -json           Output results as JSON instead of plain text.
 
-Output formats:
-
-  Plain text (default):
-    https://huggingface.co/org/model/resolve/main/model.q4_K_M.gguf
-    https://huggingface.co/org/model/resolve/main/model.q8_0.gguf
-    ...
-
-  JSON (-json flag):
-    {
-      "query": "llama",
-      "limit": 20,
-      "results": [
-        {
-          "modelId": "org/model",
-          "modelName": "org/model",
-          "files": [
-            "https://huggingface.co/org/model/resolve/main/model.q4_K_M.gguf",
-            "https://huggingface.co/org/model/resolve/main/model.q8_0.gguf"
-          ]
-        }
-      ]
-    }
-
 Examples:
   finder -q llama
   finder -q "deepseek coder" -limit 50
   finder -q phi -json
-  finder -q llama -limit 10 -json
 */
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
-	"strings"
+
+	"github.com/gguf-run/finder/finder"
 )
 
-type Model struct {
-	ID       string    `json:"id"`
-	ModelID  string    `json:"modelId"`
-	Siblings []Sibling `json:"siblings"`
-}
-
-type Sibling struct {
-	RFilename string `json:"rfilename"`
-}
-
-type Result struct {
-	ModelID   string   `json:"modelId"`
-	ModelName string   `json:"modelName"`
-	Files     []string `json:"files"`
-}
-
 type Output struct {
-	Query   string   `json:"query"`
-	Limit   int      `json:"limit"`
-	Results []Result `json:"results"`
+	Query   string         `json:"query"`
+	Limit   int            `json:"limit"`
+	Results []finder.Result `json:"results"`
 }
 
 func main() {
@@ -89,50 +51,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	apiURL := fmt.Sprintf(
-		"https://huggingface.co/api/models?library=gguf&search=%s&sort=downloads&direction=-1&limit=%d&full=true",
-		url.QueryEscape(*searchQuery),
-		*limit,
-	)
-
-	resp, err := http.Get(apiURL)
+	results, err := finder.Search(context.Background(), *searchQuery, *limit)
 	if err != nil {
-		panic(err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		panic(fmt.Sprintf("request failed: %s\n%s", resp.Status, string(body)))
-	}
-
-	var models []Model
-	if err := json.NewDecoder(resp.Body).Decode(&models); err != nil {
-		panic(err)
-	}
-
-	var results []Result
-
-	for _, model := range models {
-		modelID := model.ModelID
-		if modelID == "" {
-			modelID = model.ID
-		}
-
-		var files []string
-		for _, file := range model.Siblings {
-			if strings.HasSuffix(strings.ToLower(file.RFilename), ".gguf") {
-				files = append(files, fmt.Sprintf("https://huggingface.co/%s/resolve/main/%s", modelID, file.RFilename))
-			}
-		}
-
-		if len(files) > 0 {
-			results = append(results, Result{
-				ModelID:   modelID,
-				ModelName: modelID,
-				Files:     files,
-			})
-		}
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
 	}
 
 	if *outputJSON {
