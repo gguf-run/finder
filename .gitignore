@@ -1,5 +1,6 @@
-# Binary
+# Binary (but not the source directory)
 /finder
+!/finder/
 /finder.exe
 
 # IDE
